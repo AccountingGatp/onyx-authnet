@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Onyx AuthNet Deposit Builder</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- SheetJS. For offline / locked-down use, download this file into ./vendor/
+       and change the src to "vendor/xlsx.full.min.js". -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="authnet-core.js"></script>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>Onyx AuthNet Deposit Builder</h1>
+      <p class="muted">Upload the three source files. Everything runs in your browser. No file is uploaded anywhere.</p>
+    </header>
+
+    <section class="card">
+      <h2>Deposit settings</h2>
+      <div class="grid2">
+        <label>Deposit To Account
+          <input id="clearing" type="text" value="Onyx Clearing Account" readonly />
+        </label>
+        <label>Authorize.Net portal
+          <input type="text" value="New portal (status: Charge / Decline)" readonly />
+        </label>
+      </div>
+      <label class="small">Deposit date override (optional)
+        <input id="date" type="date" />
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Source files</h2>
+      <div class="grid3">
+        <label class="drop" data-slot="woo">
+          <input type="file" accept=".csv,.xls,.xlsx" hidden />
+          <span class="step">1. WooCommerce export</span>
+          <span class="hint">orders-….csv</span>
+          <span class="fname"></span>
+        </label>
+        <label class="drop" data-slot="qbo">
+          <input type="file" accept=".xls,.xlsx,.csv" hidden />
+          <span class="step">2. QuickBooks (QBO)</span>
+          <span class="hint">sales.xls (Sales Receipts + Refunds)</span>
+          <span class="fname"></span>
+        </label>
+        <label class="drop" data-slot="authnet">
+          <input type="file" accept=".xlsx,.xls,.csv" hidden />
+          <span class="step">3. Authorize.Net</span>
+          <span class="hint">Transaction_….xlsx</span>
+          <span class="fname"></span>
+        </label>
+      </div>
+    </section>
+
+    <div id="error" class="error" hidden></div>
+
+    <button id="build" disabled>Build &amp; download workbook</button>
+
+    <section id="result" class="card" hidden>
+      <h2 id="resTitle"></h2>
+      <div id="stats" class="stats"></div>
+      <div id="warnings"></div>
+      <div class="tablewrap"><table id="preview"></table></div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
