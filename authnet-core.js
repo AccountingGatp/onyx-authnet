@@ -114,12 +114,16 @@ function loadWoo(buffer) {
   const rows = readAoA(buffer);
   const h = rows[0];
   const cOrd = col(h, 'Order Number'), cTot = col(h, 'Order Total Amount'), cTax = col(h, 'Order Total Tax Amount');
-  const tot = new Map(), tax = new Map();
+  const cSt = h.findIndex((x) => lc(x) === 'order status');
+  const tot = new Map(), tax = new Map(), status = new Map();
   for (let r = 1; r < rows.length; r++) {
     const o = normOrd(rows[r][cOrd]); if (!o) continue;
-    if (!tot.has(o)) { tot.set(o, num(rows[r][cTot])); tax.set(o, num(rows[r][cTax])); }
+    if (!tot.has(o)) {
+      tot.set(o, num(rows[r][cTot])); tax.set(o, num(rows[r][cTax]));
+      if (cSt >= 0) status.set(o, String(rows[r][cSt] ?? '').trim());
+    }
   }
-  return { tot, tax };
+  return { tot, tax, status };
 }
 
 function loadQBO(buffer) {
@@ -166,10 +170,14 @@ function loadAuth(buffer) {
   // Authorized-pending...) never reaches the bank and is dropped.
   const SETTLED = new Set(['settled successfully', 'refund settled successfully',
     'credited', 'charge', 'charged', 'refund', 'refunded', 'credit']);
-  const out = [], seen = new Set(), dropped = {};
+  const out = [], seen = new Set(), dropped = {}, droppedRows = [];
   for (let r = 1; r < rows.length; r++) {
     const status = lc(rows[r][c.status]).replace(/\s+/g, ' ');
-    if (!SETTLED.has(status)) { dropped[status || '(blank)'] = (dropped[status || '(blank)'] || 0) + 1; continue; }
+    if (!SETTLED.has(status)) {
+      dropped[status || '(blank)'] = (dropped[status || '(blank)'] || 0) + 1;
+      droppedRows.push({ ord: normOrd(rows[r][c.inv]), status: String(rows[r][c.status]).trim(), amount: num(rows[r][c.amt]) });
+      continue;
+    }
     const t = lc(rows[r][c.type]);
     const isRefund = t.includes('refund') || t.includes('credit') ||
       status.includes('credit') || status.includes('refund');
@@ -183,6 +191,7 @@ function loadAuth(buffer) {
     });
   }
   out.dropped = dropped;
+  out.droppedRows = droppedRows;
   return out;
 }
 
@@ -206,6 +215,7 @@ function build(woo, qbo, auth, depDate, clearing) {
       linkType: t.isRefund ? 'RefundReceipt' : 'SalesReceipt',
       lineAmt, currency: 'USD', linkNo: q.no, dattt: dstr,
       fileAmt, ott, qbtax, isRefund: t.isRefund,
+      ord: t.ord, wooTotal: woo.tot.get(t.ord), wooStatus: woo.status.get(t.ord) || '',
     });
   }
 
@@ -297,6 +307,7 @@ function buildWorkbook({ wooBuffer, qboBuffer, authnetBuffer, date, account, cle
       noReceipt: res.missing.length,
       noReceiptOrders: res.missing.map((m) => m.ord),
       droppedStatuses: auth.dropped,
+      droppedRows: auth.droppedRows,
     },
     lines: res.lines,
     missing: res.missing,

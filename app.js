@@ -56,29 +56,83 @@
   }
 
   function render({ filename, summary: s, lines }) {
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const $$ = (v) => '$' + money(Math.abs(v));
+    const gap = r2(s.totalLine - s.totalFile);
+
+    // ---- per-line review notes (plain English) ----
+    const BAD_WOO = ['cancelled', 'canceled', 'refunded', 'failed', 'pending payment', 'on-hold', 'trash'];
+    const notes = [];
+    for (const L of lines) {
+      const disc = r2(L.lineAmt - L.fileAmt);
+      const td = L.isRefund ? 0 : r2(L.ott - L.qbtax);
+      const ws = (L.wooStatus || '').toLowerCase();
+      if (BAD_WOO.includes(ws)) {
+        notes.push({ lvl: 'red', ord: L.ord, text: `Charged ${$$(L.fileAmt)} in Authorize.Net, but the Woo order status is <b>${esc(L.wooStatus)}</b>. Check whether this needs a refund, or whether the order should be marked completed.` });
+      }
+      if (disc !== 0 && td !== 0 && r2(disc + td) === 0) {
+        notes.push({ lvl: 'amber', ord: L.ord, text: `Authorize.Net charged ${$$(L.fileAmt)} (same as the Woo total). QBO has ${$$(disc)} ${disc > 0 ? 'more' : 'less'} sales tax than Woo (QBO ${$$(L.qbtax)} vs Woo ${$$(L.ott)}). <b>Fix the sales tax on the QBO receipt.</b>` });
+      } else if (disc !== 0) {
+        notes.push({ lvl: 'amber', ord: L.ord, text: `QBO amount ${$$(L.lineAmt)} is ${$$(disc)} ${disc > 0 ? 'higher' : 'lower'} than the ${$$(L.fileAmt)} charged in Authorize.Net${td ? `; tax also differs by ${$$(td)}` : ''}. <b>Check the QBO receipt.</b>` });
+      } else if (td !== 0) {
+        notes.push({ lvl: 'amber', ord: L.ord, text: `Amounts match, but tax differs: Woo ${$$(L.ott)} vs QBO ${$$(L.qbtax)}. <b>Check the tax split on the QBO receipt.</b>` });
+      }
+    }
+    const flagged = new Set(notes.map((n) => n.ord));
+
+    // ---- headline banner ----
+    let banner;
+    if (!notes.length && !s.noReceipt) {
+      banner = `<div class="banner ok"><b>All ${s.lines} lines match.</b> Authorize.Net and QBO agree; the deposit total is ${$$(s.totalFile)}.</div>`;
+    } else {
+      const parts = [];
+      if (gap) parts.push(`QBO is ${$$(gap)} ${gap > 0 ? 'higher' : 'lower'} than what Authorize.Net actually charged (${$$(s.totalLine)} vs ${$$(s.totalFile)})`);
+      if (s.noReceipt) parts.push(`${s.noReceipt} charged order(s) have no QBO receipt and were left out`);
+      banner = `<div class="banner review"><b>${flagged.size || s.noReceipt} order(s) need review.</b> ${parts.join('. ')}${parts.length ? '.' : ''} The other ${s.lines - flagged.size} lines match exactly.</div>`;
+    }
+
     $('resTitle').innerHTML = `Deposit ${esc(s.depositNo)} <span class="muted">(${esc(s.depositDate)}) · ${esc(filename)}</span>`;
     const stats = [
-      ['Deposit To', s.clearingAccount], ['Lines', s.lines],
-      ['Total File $', money(s.totalFile)], ['Total Line $', money(s.totalLine)],
-      ['Difference $', money(s.totalLine - s.totalFile)], ['Refund lines', s.refundLines],
-      ['Tax-diff lines', s.taxDiffLines], ['No QBO receipt', s.noReceipt],
+      ['Deposit To', s.clearingAccount, 'wide'], ['Lines in deposit', s.lines],
+      ['Charged in Authorize.Net', '$' + money(s.totalFile)], ['Recorded in QBO', '$' + money(s.totalLine)],
+      ['QBO − Authorize.Net', (gap ? (gap > 0 ? '+' : '−') : '') + '$' + money(Math.abs(gap)), gap ? 'warnv' : ''],
+      ['Refund lines', s.refundLines], ['Orders to review', flagged.size, flagged.size ? 'warnv' : ''],
+      ['Charged, no QBO receipt', s.noReceipt, s.noReceipt ? 'warnv' : ''],
     ];
-    $('stats').innerHTML = stats.map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join('');
+    $('stats').innerHTML = banner + stats.map(([k, v, cls]) =>
+      `<div class="stat ${cls === 'wide' ? 'wide' : ''}"><div class="k">${k}</div><div class="v ${cls === 'warnv' ? 'warnv' : ''}">${esc(v)}</div></div>`).join('');
 
+    // ---- review list + info ----
     const w = [];
-    if (s.noReceipt) w.push(`Settled in the portal but no QBO receipt (left out of the deposit): orders ${s.noReceiptOrders.map(esc).join(', ')}`);
-    const dropped = Object.entries(s.droppedStatuses || {}).map(([k, v]) => `${esc(k)} × ${v}`).join(', ');
-    if (dropped) w.push(`Portal rows skipped as not settled: ${dropped}`);
-    $('warnings').innerHTML = w.map((t) => `<div class="warn">${t}</div>`).join('');
+    if (notes.length) {
+      w.push('<h3>Orders to review</h3><ul class="review">' + notes.map((n) =>
+        `<li class="${n.lvl}"><span class="ord">#${esc(n.ord)}</span><span>${n.text}</span></li>`).join('') + '</ul>');
+    }
+    if (s.noReceipt) {
+      w.push(`<div class="warn"><b>Left out of the deposit:</b> orders ${s.noReceiptOrders.map((o) => '#' + esc(o)).join(', ')} were charged in Authorize.Net but have no QBO receipt. Create the receipt in QBO, export again, and rebuild.</div>`);
+    }
+    const included = new Set(lines.map((L) => L.ord));
+    const skipped = (s.droppedRows || []).map((d) => {
+      const retried = included.has(d.ord) ? ' — the customer retried and the successful charge is included' : '';
+      return `#${esc(d.ord)} (${esc(d.status)}, ${$$(d.amount)}${retried})`;
+    });
+    if (skipped.length) {
+      w.push(`<div class="info"><b>Not included (payment not collected):</b> ${skipped.join('; ')}. No action needed.</div>`);
+    }
+    $('warnings').innerHTML = w.join('');
 
-    const cols = ['Received From', 'Type', 'Linked Txn', 'Line Amount', 'File Amount', 'Discount', 'Woo Tax', 'QBO Tax', 'TaxDiff'];
+    // ---- table ----
+    const cols = ['Received From', 'Type', 'Linked Txn', 'Line Amount (QBO)', 'File Amount (Auth.Net)', 'Discount', 'Woo Tax', 'QBO Tax', 'TaxDiff'];
     const body = lines.map((L) => {
-      const disc = Math.round((L.lineAmt - L.fileAmt) * 100) / 100;
-      const td = L.isRefund ? 0 : Math.round((L.ott - L.qbtax) * 100) / 100;
-      return `<tr class="${disc || td ? 'diff' : ''}"><td>${esc(L.cust)}</td><td>${L.linkType}</td><td>${esc(L.linkNo)}</td>` +
+      const disc = r2(L.lineAmt - L.fileAmt);
+      const td = L.isRefund ? 0 : r2(L.ott - L.qbtax);
+      return `<tr class="${flagged.has(L.ord) ? 'diff' : ''}"><td>${esc(L.cust)}</td><td>${L.linkType}</td><td>${esc(L.linkNo)}</td>` +
         [L.lineAmt, L.fileAmt, disc, L.ott, L.qbtax, td].map((v) => `<td class="num">${money(v)}</td>`).join('') + '</tr>';
     }).join('');
     $('preview').innerHTML = `<thead><tr>${cols.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${body}</tbody>`;
+    $('legend').innerHTML = '<b>Discount</b> = Line Amount (QBO) − File Amount (Authorize.Net). ' +
+      '<b>TaxDiff</b> = Woo tax − QBO tax. A non-zero value means QBO doesn\'t match what was charged. ' +
+      'Highlighted rows are listed under "Orders to review".';
     $('result').hidden = false;
   }
 })();
